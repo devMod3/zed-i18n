@@ -375,6 +375,16 @@ jobs:
       - name: Fetch Zed source
         run: uv run zed-i18n fetch-zed
 
+      - name: Apply YAML TREE patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          patch_file="$GITHUB_WORKSPACE/patches/yaml-tree.patch"
+          cd "$GITHUB_WORKSPACE/.cache/zed/v1.31.0"
+          git apply --check "$patch_file"
+          git apply "$patch_file"
+          echo "YAML TREE patch applied"
+
       - name: Cache Rust dependencies
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
