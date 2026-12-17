@@ -1,0 +1,121 @@
+--- a/crates/markdown/Cargo.toml
++++ b/crates/markdown/Cargo.toml
+@@ -19,6 +19,7 @@
+ ]
+ 
+ [dependencies]
++yam = { git = "https://github.com/simota/yam.git", rev = "6f8ac45ea557897fcb79117271ddc039876393ab" }
+ anyhow.workspace = true
+ base64.workspace = true
+ collections.workspace = true
+--- a/crates/markdown/src/markdown.rs
++++ b/crates/markdown/src/markdown.rs
+@@ -2769,6 +2769,7 @@
+         let mut link_destination = None;
+         let mut handled_html_block = false;
+         let mut rendered_mermaid_block = false;
++        let mut rendered_yaml_tree = false;
+         let mut rendered_metadata_block = false;
+         for (index, (range, event)) in parsed_markdown.events.iter().enumerate() {
+             let event_index = MarkdownEventIndex(index);
+@@ -2785,6 +2786,16 @@
+                 } else {
+                     continue;
+                 }
++            }
++
++            if rendered_yaml_tree {
++                if matches!(
++                    event,
++                    MarkdownEvent::End(MarkdownTagEnd::CodeBlock)
++                ) {
++                    rendered_yaml_tree = false;
++                }
++                continue;
+             }
+ 
+             if rendered_mermaid_block {
+@@ -2933,6 +2944,83 @@
+                                 }
+                                 _ => None,
+                             };
++
++                            // YAML TREE: native in-memory rendering.
++                            if self.show_root_block_markers
++                                && matches!(
++                                    kind,
++                                    CodeBlockKind::FencedLang(name)
++                                    if name.eq_ignore_ascii_case("yaml")
++                                        || name.eq_ignore_ascii_case("yml")
++                                )
++                            {
++                                let mut yaml = String::new();
++
++                                for (r, e) in parsed_markdown
++                                    .events
++                                    .iter()
++                                    .skip(index + 1)
++                                {
++                                    match e {
++                                        MarkdownEvent::End(
++                                            MarkdownTagEnd::CodeBlock
++                                        ) => break,
++                                        MarkdownEvent::Text => {
++                                            yaml.push_str(
++                                                &parsed_markdown.source[r.clone()]
++                                            );
++                                        }
++                                        MarkdownEvent::SubstitutedText(text) => {
++                                            yaml.push_str(text.as_str());
++                                        }
++                                        _ => {}
++                                    }
++                                }
++
++                                if let Ok(root) =
++                                    yam::parser::parse_yaml_str(&yaml)
++                                {
++                                    let mut output = Vec::new();
++
++                                    if yam::renderer::render(
++                                        &mut output,
++                                        &root,
++                                        yam::renderer::TreeStyle::Unicode,
++                                        false,
++                                    ).is_ok()
++                                    {
++                                        if let Ok(tree) =
++                                            String::from_utf8(output)
++                                        {
++                                            let mut element = div()
++                                                .w_full()
++                                                .flex()
++                                                .flex_col();
++
++                                            element.style().refine(
++                                                &self.style.code_block
++                                            );
++
++                                            for line in tree.lines() {
++                                                element = element.child(
++                                                    div().child(
++                                                        line.to_owned()
++                                                    )
++                                                );
++                                            }
++
++                                            builder.push_sourced_element(
++                                                range.clone(),
++                                                element,
++                                            );
++
++                                            current_code_block_text = None;
++                                            rendered_yaml_tree = true;
++                                            continue;
++                                        }
++                                    }
++                                }
++                            }
+ 
+                             let language = parsed_markdown.code_block_language(kind);
+ 
